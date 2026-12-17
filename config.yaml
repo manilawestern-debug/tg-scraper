@@ -1,0 +1,28 @@
+run:
+  dry_run: false
+  max_posts_per_run: 2
+  backfill_enabled: true
+  backfill_pages_per_run: 1
+  queue_limit: 1500
+  time_budget_minutes: 40
+  max_attempts: 3
+
+telegram:
+  group: "-1002116422520"
+  watermark: ""
+  watermark_link: ""
+  delay_between_messages: 3
+  delay_between_posts: 20
+
+media:
+  watermark: false
+  max_images_per_post: 20
+  max_videos_per_post: 10
+  max_video_seconds: 0
+  video_crf: 18
+  video_preset: "veryfast"
+  ffmpeg_timeout_seconds: 300
+
+sites:
+  - name: site_isa
+    base_url: https://halimbawa-site.com
