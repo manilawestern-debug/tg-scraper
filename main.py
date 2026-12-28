@@ -837,7 +837,8 @@ def mark_skipped(conn, site, pid, reason):
     conn.commit()
 
 
-def mark_failed(conn, site, pid, err, max_attempts):    row = conn.execute("SELECT attempts FROM posts WHERE site=? AND post_id=?", (site, pid)).fetchone()
+def mark_failed(conn, site, pid, err, max_attempts):
+    row = conn.execute("SELECT attempts FROM posts WHERE site=? AND post_id=?", (site, pid)).fetchone()
     attempts = (row[0] if row else 0) + 1
     status = "failed" if attempts >= max_attempts else "pending"
     conn.execute("UPDATE posts SET attempts=?, status=?, error=? WHERE site=? AND post_id=?",
