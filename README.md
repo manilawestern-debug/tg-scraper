@@ -1,3 +1,54 @@
+# Manila Western scraper — Bot API setup
+
+This branch is the isolated Manila Western test setup. All changes are on `manila-test`; keep `main` unchanged.
+
+## Current runtime
+
+- `main.py` uses Telegram Bot API (no Telethon user session for posting).
+- Images are converted to PNG and sent as documents to avoid Telegram photo compression.
+- Videos are transcoded to MP4 by FFmpeg and sent as videos.
+- SQLite `state/posts.db` is retained and pushed back to `manila-test`; do not delete or reset it.
+- A send interrupted after a Telegram request begins is marked `uncertain` to avoid automatic duplicate reposting.
+- Local Telegram Bot API runs in the Actions job. Telegram's own rate limits still apply.
+- Cloudflare Worker `manila-western-scheduler` dispatches hourly runs and supports Telegram `/run` and `/status`.
+
+## Required GitHub Actions secrets
+
+Add these under **Settings → Secrets and variables → Actions → Repository secrets**:
+
+- `BOT_TOKEN` — dedicated Manila Western bot token.
+- `TG_API_ID` — Telegram API application ID for Local Bot API.
+- `TG_API_HASH` — Telegram API application hash for Local Bot API.
+- `TG_CHAT_ID` or `TG_GROUP_ID` — destination group ID (the existing config group is used if neither secret is set).
+
+No `TG_SESSION` is required.
+
+## Required GitHub Actions variable
+
+Under **Settings → Secrets and variables → Actions → Variables**:
+
+- `ENABLE_LOCAL_BOT_API_LIVE=true` to allow scheduled live sends. Without this variable, scheduled runs remain dry-run.
+
+Manual workflow runs default to dry-run. Set `approve_live_send=true` and `dry_run=false` only when ready.
+
+## Cloudflare Worker secrets
+
+Worker: `manila-western-scheduler`
+
+Add these under **Workers & Pages → manila-western-scheduler → Settings → Variables and Secrets**:
+
+- `GITHUB_TOKEN` — fine-grained GitHub token scoped to this repository with Actions read/write.
+- `TELEGRAM_BOT_TOKEN` — the dedicated Manila Western bot token.
+- `WEBHOOK_SECRET` — random secret string used to authenticate Telegram webhook requests.
+
+After adding the three secrets, register the Telegram webhook by sending a POST request to `/setup-webhook` with header `Authorization: Bearer <WEBHOOK_SECRET>`. The Worker health endpoint is `/health`.
+
+Worker URL: https://manila-western-scheduler.jamesbaroyofficial.workers.dev
+
+## Important source-site note
+
+The `FALLBACK_CDN` entries in `main.py` are video CDN mappings, not the website list that the scraper scans. Scanned websites are loaded from `config.yaml` under `sites:`. Keep Manila Western's own domains there; do not copy the primary repo's sources and do not add `pinoyhunky.com`.
+
 # tg-scraper
 
 Telegram auto-poster: kumukuha ng posts sa mga site → pictures (PNG, may watermark) → videos (MP4, may watermark) → ipinopost sa group: **Title → Pictures → Videos**.
