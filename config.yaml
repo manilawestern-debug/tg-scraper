@@ -4,7 +4,7 @@
 
 telegram:
   # group id (-100...) o @username. Pwede ring TG_GROUP_ID secret/env.
-  group: ""
+  group: "9297552949"
   watermark: "TG: @Sulasok_official"
   watermark_link: "https://t.me/Sulasok_official"
   delay_between_posts: 25      # seconds bawat post (anti-flood)
@@ -22,7 +22,8 @@ run:
 media:
   watermark: true              # watermark sa pictures at videos
   font_path: ""                # blank = auto (DejaVu sa Linux, Arial sa Windows)
-  image_mode: png              # PNG, lossless
+  image_mode: jpeg             # JPEG format for Telegram images
+  jpeg_quality: 95              # High-quality JPEG output
   max_images_per_post: 20
   max_videos_per_post: 10      # Telegram album limit
   video_crf: 18                # 18 = visually lossless; 16 = mas mataas
