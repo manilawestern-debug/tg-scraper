@@ -16,6 +16,14 @@ run:
   backfill_pages_per_run: 1    # ilang lumang page ang i-scan bawat run bawat site
   queue_limit: 1500            # max pending posts sa DB (para hindi lumaki masyado)
   max_attempts: 3              # retry bago tuluyang i-fail ang isang post
+  # Confirmed sent in Run #12; reconcile these as sent without reposting.
+  already_sent_overrides:
+    - site: pinayvirgin
+      post_id: 835
+    - site: pinayvirgin
+      post_id: 834
+    - site: pinayvirgin
+      post_id: 833
   time_budget_minutes: 40      # huminto nang maayos bago ang 55-min job timeout (0 = walang limit)
   dry_run: false               # true = walang send, ilalagay lang sa ./out
 
