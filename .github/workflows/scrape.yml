@@ -142,7 +142,8 @@ jobs:
         if: steps.mode.outputs.dry == 'false'
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-          TG_CHAT_ID: "9297552949"
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          TG_GROUP_ID: ${{ secrets.TG_GROUP_ID }}
         run: |
           python - <<'PY'
           import json
@@ -191,7 +192,8 @@ jobs:
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           BOT_API_BASE_URL: http://127.0.0.1:8081
-          TG_CHAT_ID: "9297552949"
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          TG_GROUP_ID: ${{ secrets.TG_GROUP_ID }}
           DRY_RUN: ${{ steps.mode.outputs.dry }}
           ONLY_SITES: ${{ github.event.inputs.only_sites }}
           MAX_POSTS_PER_RUN: ${{ github.event.inputs.max_posts || '3' }}
