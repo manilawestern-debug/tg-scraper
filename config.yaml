@@ -9,13 +9,13 @@ run:
 
 telegram:
   group: "-1002116422520"
-  watermark: ""
-  watermark_link: ""
+  watermark: "TG: @Sulasok_official"
+  watermark_link: "https://t.me/Sulasok_official"
   delay_between_messages: 3
   delay_between_posts: 20
 
 media:
-  watermark: false
+  watermark: true
   max_images_per_post: 20
   max_videos_per_post: 10
   max_video_seconds: 0
