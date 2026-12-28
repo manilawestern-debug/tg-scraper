@@ -4,7 +4,7 @@
 
 telegram:
   # group id (-100...) o @username. Pwede ring TG_GROUP_ID secret/env.
-  group: "9297552949"
+  group: ""
   watermark: "TG: @Sulasok_official"
   watermark_link: "https://t.me/Sulasok_official"
   delay_between_posts: 25      # seconds bawat post (anti-flood)
