@@ -892,12 +892,26 @@ async def run_all(cfg, listing_results=None):
     rows = claim_next(conn, cfg)
     log(f"[queue] {len(rows)} post ang ipoproseso ngayong run")
 
+    # Reconcile posts confirmed sent by a previous run whose SQLite commit
+    # was rejected by GitHub. These are marked sent locally without reposting.
+    already_sent_overrides = set()
+    for item in (cfg.get("run") or {}).get("already_sent_overrides") or []:
+        try:
+            already_sent_overrides.add((str(item["site"]), int(item["post_id"])))
+        except (KeyError, TypeError, ValueError):
+            log(f"[config] ignoring invalid already_sent_overrides entry: {item!r}")
+
     max_attempts = int((cfg.get("run") or {}).get("max_attempts", 3))
     delay_posts = float((cfg.get("telegram") or {}).get("delay_between_posts", 20) or 0)
 
     try:
         for idx, row in enumerate(rows):
             site_name, pid, url, title, date, attempts = row
+            if (site_name, int(pid)) in already_sent_overrides:
+                mark_sent(conn, site_name, pid, title,
+                          note="reconciled: confirmed sent in earlier run; not reposted")
+                log(f"[reconcile-sent] {site_name}#{pid} marked sent without Telegram send")
+                continue
             if budget_min and (time.monotonic() - start_ts) > budget_min * 60:
                 # huwag simulan ang bagong post kung malapit na sa timeout ng job
                 rest = rows[idx:]
