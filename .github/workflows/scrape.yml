@@ -61,6 +61,9 @@ jobs:
       - name: Validate Python syntax
         run: python -m py_compile main.py
 
+      - name: Validate scraper source configuration
+        run: python -c "import main; main.validate_config(main.load_config())"
+
       - name: Start Local Telegram Bot API
         env:
           TG_API_ID: ${{ secrets.TG_API_ID }}
