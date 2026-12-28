@@ -68,6 +68,9 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r requirements.txt
 
+      - name: Verify Scrapy installation
+        run: python -c "import scrapy; print('Scrapy', scrapy.__version__)"
+
       - name: Validate Python syntax
         run: python -m py_compile main.py
 
@@ -143,8 +146,7 @@ jobs:
         if: steps.mode.outputs.dry == 'false'
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
-          TG_GROUP_ID: ${{ secrets.TG_GROUP_ID }}
+          TG_CHAT_ID: "9297552949"
         run: |
           python - <<'PY'
           import json
@@ -193,8 +195,7 @@ jobs:
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           BOT_API_BASE_URL: http://127.0.0.1:8081
-          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
-          TG_GROUP_ID: ${{ secrets.TG_GROUP_ID }}
+          TG_CHAT_ID: "9297552949"
           DRY_RUN: ${{ steps.mode.outputs.dry }}
           ONLY_SITES: ${{ github.event.inputs.only_sites }}
           MAX_POSTS_PER_RUN: ${{ github.event.inputs.max_posts || '3' }}
