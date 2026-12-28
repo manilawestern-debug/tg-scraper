@@ -472,19 +472,21 @@ class BotAPI:
         if method != "getMe":
             self.send_started = True
         r = self.session.post(f"{self.root}/{method}", data=data or {}, files=files, timeout=timeout)
+        if r.status_code == 429:
+            try:
+                retry = int((r.json().get("parameters") or {}).get("retry_after", 5))
+            except Exception:
+                retry = 5
+            time.sleep(min(max(retry, 1), 120))
+            if files:
+                for value in files.values():
+                    if isinstance(value, tuple) and len(value) > 1 and hasattr(value[1], "seek"):
+                        value[1].seek(0)
+            r = self.session.post(f"{self.root}/{method}", data=data or {}, files=files, timeout=timeout)
         r.raise_for_status()
         payload = r.json()
         if not payload.get("ok"):
-            desc = payload.get("description", "Telegram API error")
-            code = payload.get("error_code")
-            if code == 429:
-                retry = (payload.get("parameters") or {}).get("retry_after", 5)
-                time.sleep(min(int(retry), 120))
-                r = self.session.post(f"{self.root}/{method}", data=data or {}, files=files, timeout=timeout)
-                r.raise_for_status()
-                payload = r.json()
-            if not payload.get("ok"):
-                raise RuntimeError(payload.get("description", desc))
+            raise RuntimeError(payload.get("description", "Telegram API error"))
         return payload.get("result")
 
     def send_message(self, chat, text, parse_mode="HTML", link_preview=False):
