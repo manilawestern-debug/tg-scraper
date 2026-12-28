@@ -113,15 +113,11 @@ jobs:
         id: mode
         env:
           EVENT: ${{ github.event_name }}
-          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
           DRY_INPUT: ${{ github.event.inputs.dry_run }}
           APPROVE_INPUT: ${{ github.event.inputs.approve_live_send }}
           LOCAL_LIVE: ${{ vars.ENABLE_LOCAL_BOT_API_LIVE }}
         run: |
-          if [ "$EVENT" = "push" ] && [[ "$HEAD_MESSAGE" == *"[live]"* ]]; then
-            echo "Run mode: one-time approved LIVE push"
-            echo "dry=false" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT" = "schedule" ]; then
+          if [ "$EVENT" = "schedule" ]; then
             if [ "$LOCAL_LIVE" = "true" ]; then
               echo "Run mode: LIVE schedule (ENABLE_LOCAL_BOT_API_LIVE=true)"
               echo "dry=false" >> "$GITHUB_OUTPUT"
@@ -130,7 +126,7 @@ jobs:
               echo "dry=true" >> "$GITHUB_OUTPUT"
             fi
           elif [ "$EVENT" = "push" ]; then
-            echo "Run mode: DRY RUN push (no one-time [live] approval)"
+            echo "Run mode: DRY RUN push (push events never authorize live posting)"
             echo "dry=true" >> "$GITHUB_OUTPUT"
           else
             if [ "$DRY_INPUT" = "true" ] || [ "$APPROVE_INPUT" != "true" ]; then
