@@ -243,14 +243,24 @@ def discover(conn, site, cfg, listing_results=None):
         if page > total_pages:
             page = 2
 
-        for _ in range(backfill_pages):
-            if page > total_pages:
-                page = 2
+        page1_result = listing_results.get((name, 1), {})
+        planned_pages = page1_result.get("backfill_pages")
+        if planned_pages is None:
+            planned_pages = []
+            for _ in range(backfill_pages):
+                if page > total_pages:
+                    page = 2
+                planned_pages.append(page)
+                page += 1
+
+        for planned_page in planned_pages:
             if count_pending(conn) >= queue_limit:
                 break
-            v2, _p2 = get_page(page)
+            v2, _p2 = get_page(planned_page)
             added += enqueue(conn, name, base, v2)
-            page += 1
+            page = planned_page + 1
+            if page > total_pages:
+                page = 2
 
         if not is_dry(cfg):
             # Keep the same backfill cursor behavior as the original scraper.
