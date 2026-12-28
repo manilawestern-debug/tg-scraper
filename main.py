@@ -106,6 +106,28 @@ def is_dry(cfg):
     return bool((cfg.get("run") or {}).get("dry_run"))
 
 
+def validate_config(cfg):
+    """Fail closed when source websites are missing or still placeholders."""
+    sites = cfg.get("sites") or []
+    if not sites:
+        raise ValueError(
+            "Walang scraper source websites sa config.yaml. "
+            "Ilagay ang aktuwal na Manila Western source domains bago mag-run."
+        )
+    seen = set()
+    for site in sites:
+        name = str(site.get("name") or "").strip()
+        base = str(site.get("base_url") or "").strip()
+        parsed = urlparse(base)
+        if not name or name in seen:
+            raise ValueError("Bawat site ay kailangang may unique na name.")
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError(f"Invalid base_url para sa site {name!r}.")
+        if any(word in parsed.netloc.lower() for word in ("halimbawa", "example.com", "localhost")):
+            raise ValueError(f"Placeholder domain pa ang base_url para sa site {name!r}.")
+        seen.add(name)
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS posts (
   site TEXT NOT NULL,
@@ -729,6 +751,7 @@ async def run_all(cfg):
 
 def main():
     cfg = load_config()
+    validate_config(cfg)
     asyncio.run(run_all(cfg))
 
 
