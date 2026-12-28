@@ -30,7 +30,7 @@ class ApiListingSpider(scrapy.Spider):
         self.backfill_pages = max(0, int(backfill_pages or 0))
         self.results = results if results is not None else {}
 
-    def start_requests(self):
+    async def start(self):
         for site in self.sites:
             name = site["name"]
             base = site["base_url"].rstrip("/") + "/"
