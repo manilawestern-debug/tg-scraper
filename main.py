@@ -776,8 +776,10 @@ def build_post_caption(title, cfg):
 
 
 async def tg_send_post(client, chat, title, images, videos, cfg):
-    caption = build_post_caption(title, cfg)
-    await asyncio.to_thread(client.send_post_media, chat, images, videos, caption)
+    # Send the title as its own Telegram message first, then photos, then videos.
+    title_text = build_post_caption(title, cfg)
+    await asyncio.to_thread(client.send_message, chat, title_text)
+    await asyncio.to_thread(client.send_post_media, chat, images, videos, "")
 
 
 # --------------------------------------------------------------------------
