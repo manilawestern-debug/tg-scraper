@@ -458,15 +458,19 @@ class BotAPI:
         self.root = f"{self.base}/bot{self.token}"
         self.session = requests.Session()
         self.session.headers.update({"User-Agent": UA})
+        self.send_started = False
         r = self.session.get(f"{self.root}/getMe", timeout=20)
         r.raise_for_status()
         data = r.json()
         if not data.get("ok"):
             raise RuntimeError("Telegram Bot API getMe failed.")
         self.username = (data.get("result") or {}).get("username", "")
+        self.send_started = False
         log(f"[telegram] Bot API authenticated: @{self.username}")
 
     def call(self, method, data=None, files=None, timeout=600):
+        if method != "getMe":
+            self.send_started = True
         r = self.session.post(f"{self.root}/{method}", data=data or {}, files=files, timeout=timeout)
         r.raise_for_status()
         payload = r.json()
@@ -558,6 +562,12 @@ def mark_sent(conn, site, pid, title, note=None):
     if h:
         conn.execute("INSERT OR IGNORE INTO titles(title_hash, site, post_id, at) VALUES(?,?,?,?)",
                      (h, site, pid, stamp))
+    conn.commit()
+
+
+def mark_uncertain(conn, site, pid, reason):
+    conn.execute("UPDATE posts SET status='uncertain', error=? WHERE site=? AND post_id=?",
+                 ((reason or "ambiguous Telegram send")[:500], site, pid))
     conn.commit()
 
 
@@ -678,6 +688,8 @@ async def run_all(cfg):
                 log(f"[skip] {site_name}#{pid} duplicate title")
                 continue
             try:
+                if client:
+                    client.send_started = False
                 ok, final_url = await process_post(cfg, row, base, dry, client, chat)
                 err = ""
             except Exception as e:
@@ -699,8 +711,12 @@ async def run_all(cfg):
                 conn.commit()
                 log(f"[dry-fail] {site_name}#{pid}: {err}")
             else:
-                mark_failed(conn, site_name, pid, err, max_attempts)
-                log(f"[failed] {site_name}#{pid} (attempt {attempts + 1}/{max_attempts})")
+                if client and client.send_started:
+                    mark_uncertain(conn, site_name, pid, err)
+                    log(f"[uncertain] {site_name}#{pid}: may have reached Telegram; manual review required")
+                else:
+                    mark_failed(conn, site_name, pid, err, max_attempts)
+                    log(f"[failed] {site_name}#{pid} (attempt {attempts + 1}/{max_attempts})")
             if delay_posts and idx < len(rows) - 1:
                 await asyncio.sleep(delay_posts)
     finally:
