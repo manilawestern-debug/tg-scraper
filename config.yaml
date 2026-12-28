@@ -23,8 +23,4 @@ media:
   video_preset: "veryfast"
   ffmpeg_timeout_seconds: 300
 
-sites:
-  - name: hunkypinoy
-    base_url: https://www.hunkypinoy.com
-    type: wordpress
-    cloudflare: false
+sites: []
