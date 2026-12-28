@@ -659,15 +659,16 @@ async def run_all(cfg):
         except Exception as e:
             log(f"[discover] {site.get('name')} ERROR: {type(e).__name__}: {e}")
 
-    rows = claim_next(conn, cfg)
-    log(f"[queue] {len(rows)} post ang ipoproseso ngayong run")
-
+    # Authenticate before claiming queue rows. If Telegram credentials/API are
+    # unavailable, pending posts must remain pending for the next run.
     client = None
     chat = None
-    recent = []
     if not dry:
         client = BotAPI(cfg)
         chat = client.chat
+
+    rows = claim_next(conn, cfg)
+    log(f"[queue] {len(rows)} post ang ipoproseso ngayong run")
 
     max_attempts = int((cfg.get("run") or {}).get("max_attempts", 3))
     delay_posts = float((cfg.get("telegram") or {}).get("delay_between_posts", 20) or 0)
