@@ -1,0 +1,128 @@
+name: Manila Western scraper
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (walang Telegram send)"
+        type: boolean
+        required: true
+        default: true
+      approve_live_send:
+        description: "Approve live posting"
+        type: boolean
+        required: true
+        default: false
+      only_sites:
+        description: "Comma-separated site names (blank = lahat)"
+        type: string
+        default: ""
+      max_posts:
+        description: "Maximum posts this run (default 1)"
+        type: string
+        default: "1"
+      max_videos:
+        description: "Maximum videos per post (blank = config)"
+        type: string
+        default: ""
+
+  schedule:
+    - cron: "15 * * * *"
+
+concurrency:
+  group: manila-western-scraper
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: manila-test
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system media tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Start Local Telegram Bot API
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          test -n "$TG_API_ID" || { echo "::error::Missing TG_API_ID secret"; exit 1; }
+          test -n "$TG_API_HASH" || { echo "::error::Missing TG_API_HASH secret"; exit 1; }
+          docker pull aiogram/telegram-bot-api:latest
+          docker run -d --name local-bot-api \
+            -p 127.0.0.1:8081:8081 \
+            -v /tmp/manila-bot-api:/var/lib/telegram-bot-api \
+            -e TELEGRAM_API_ID="$TG_API_ID" \
+            -e TELEGRAM_API_HASH="$TG_API_HASH" \
+            -e TELEGRAM_LOCAL=1 \
+            aiogram/telegram-bot-api:latest
+          for i in $(seq 1 30); do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:8081/ || true)
+            if [ "$code" != "000" ] && [ -n "$code" ]; then exit 0; fi
+            sleep 2
+          done
+          docker logs local-bot-api || true
+          echo "::error::Local Bot API did not start"
+          exit 1
+
+      - name: Verify bot token (no message sent)
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: |
+          test -n "$BOT_TOKEN" || { echo "::error::Missing BOT_TOKEN secret"; exit 1; }
+          curl -fsS --max-time 20 "http://127.0.0.1:8081/bot${BOT_TOKEN}/getMe" |
+            python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True; print("Bot API authentication OK")'
+
+      - name: Decide run mode
+        id: mode
+        env:
+          EVENT: ${{ github.event_name }}
+          DRY_INPUT: ${{ github.event.inputs.dry_run }}
+          APPROVE_INPUT: ${{ github.event.inputs.approve_live_send }}
+          LOCAL_LIVE: ${{ vars.ENABLE_LOCAL_BOT_API_LIVE }}
+        run: |
+          if [ "$EVENT" = "schedule" ]; then
+            if [ "$LOCAL_LIVE" = "true" ]; then echo "dry=false" >> "$GITHUB_OUTPUT"; else echo "dry=true" >> "$GITHUB_OUTPUT"; fi
+          else
+            if [ "$DRY_INPUT" = "true" ] || [ "$APPROVE_INPUT" != "true" ]; then echo "dry=true" >> "$GITHUB_OUTPUT"; else echo "dry=false" >> "$GITHUB_OUTPUT"; fi
+          fi
+
+      - name: Run scraper
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          BOT_API_BASE_URL: http://127.0.0.1:8081
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          TG_GROUP_ID: ${{ secrets.TG_GROUP_ID }}
+          DRY_RUN: ${{ steps.mode.outputs.dry }}
+          ONLY_SITES: ${{ github.event.inputs.only_sites }}
+          MAX_POSTS_PER_RUN: ${{ github.event.inputs.max_posts || '1' }}
+          MAX_VIDEOS_PER_POST: ${{ github.event.inputs.max_videos }}
+        run: python main.py
+
+      - name: Save SQLite queue state
+        if: always()
+        run: |
+          if [ ! -f state/posts.db ]; then echo "No database created"; exit 0; fi
+          git config user.name "manila-western-bot"
+          git config user.email "actions@github.com"
+          git add -f state/posts.db
+          if git diff --cached --quiet; then echo "No DB changes"; exit 0; fi
+          git commit -m "state: update Manila Western queue"
+          git push origin HEAD:manila-test
