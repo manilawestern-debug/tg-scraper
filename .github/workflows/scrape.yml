@@ -207,4 +207,14 @@ jobs:
           git add -f state/posts.db
           if git diff --cached --quiet; then echo "No DB changes"; exit 0; fi
           git commit -m "state: update Manila Western queue"
-          git push origin HEAD:manila-test
+          for attempt in 1 2 3 4 5; do
+            echo "Saving SQLite state (attempt $attempt/5)"
+            if git pull --rebase origin manila-test && git push origin HEAD:manila-test; then
+              echo "SQLite state saved successfully"
+              exit 0
+            fi
+            git rebase --abort || true
+            sleep $((attempt * 3))
+          done
+          echo "::error::Could not save SQLite state after 5 attempts"
+          exit 1
