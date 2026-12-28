@@ -443,9 +443,10 @@ def save_jpeg(image, dst, cfg):
     quality = int((cfg.get("media") or {}).get("jpeg_quality", 95))
     quality = min(100, max(70, quality))
     image = ImageOps.exif_transpose(image)
-    if image.mode == "RGBA":
-        background = Image.new("RGB", image.size, (255, 255, 255))
-        background.paste(image, mask=image.getchannel("A"))
+    if "A" in image.getbands() or "transparency" in image.info:
+        rgba = image.convert("RGBA")
+        background = Image.new("RGB", rgba.size, (255, 255, 255))
+        background.paste(rgba, mask=rgba.getchannel("A"))
         image = background
     else:
         image = image.convert("RGB")
