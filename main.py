@@ -300,7 +300,7 @@ def site_list(site, base, page):
 
 
 def _wp_best_srcset(tag):
-    m = re.search(r'srcset=["\\']([^"\\']+)["\\']', tag, re.I)
+    m = re.search(r"""srcset=["']([^"']+)["']""", tag, re.I)
     if not m:
         return None
     best, best_width = None, -1
@@ -325,7 +325,7 @@ def wp_normalize_post(post):
     for tag in re.findall(r"<img[^>]+>", content, re.I):
         u = _wp_best_srcset(tag)
         if not u:
-            m = re.search(r'(?:data-src|src)=["\\']([^"\\']+)["\\']', tag, re.I)
+            m = re.search(r"""(?:data-src|src)=["']([^"']+)["']""", tag, re.I)
             u = m.group(1) if m else None
         if not u:
             continue
@@ -337,9 +337,9 @@ def wp_normalize_post(post):
             seen_images.add(key)
             images.append({"url": u})
     sources, seen_sources = [], set()
-    for pattern in (r'<source[^>]+src=["\\']([^"\\']+)["\\']',
-                    r'<video[^>]+src=["\\']([^"\\']+)["\\']',
-                    r'<iframe[^>]+src=["\\']([^"\\']+)["\\']'):
+    for pattern in (r"""<source[^>]+src=["']([^"']+)["']""",
+                    r"""<video[^>]+src=["']([^"']+)["']""",
+                    r"""<iframe[^>]+src=["']([^"']+)["']"""):
         for u in re.findall(pattern, content, re.I):
             u = urljoin(post.get("link") or "", html_mod.unescape(u).strip())
             key = urlparse(u)._replace(query="").geturl()
