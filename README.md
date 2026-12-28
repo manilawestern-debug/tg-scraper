@@ -8,7 +8,7 @@ This is the isolated Manila Western setup. All development changes belong on `ma
 - `main.py` handles detail retrieval, media processing, queue state, duplicate checks, and Telegram delivery.
 - Images are watermarked and converted to high-quality JPEG (quality 95), then sent as documents to avoid Telegram photo compression.
 - Videos are processed by FFmpeg into MP4 with the configured watermark.
-- SQLite `state/posts.db` is retained and pushed back to `manila-test`. Interrupted sends are marked `uncertain` to avoid automatic duplicate reposts.
+- SQLite `state/posts.db` is retained and pushed back to `manila-test`. Interrupted sends are marked `uncertain` to avoid automatic duplicate reposts. `run.already_sent_overrides` is a temporary reconciliation list for posts confirmed sent when a previous DB save failed; those entries are marked sent without reposting.
 - The sender uses the Telegram Bot API through a Local Bot API server started inside the Actions job.
 
 ## Two separate Telegram bots — do not mix them up
