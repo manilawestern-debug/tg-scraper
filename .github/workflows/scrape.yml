@@ -58,6 +58,9 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r requirements.txt
 
+      - name: Validate Python syntax
+        run: python -m py_compile main.py
+
       - name: Start Local Telegram Bot API
         env:
           TG_API_ID: ${{ secrets.TG_API_ID }}
