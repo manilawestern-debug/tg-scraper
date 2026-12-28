@@ -118,14 +118,17 @@ jobs:
           if [ "$EVENT" = "push" ] && [[ "$HEAD_MESSAGE" == *"[live]"* ]]; then
             echo "Run mode: one-time approved LIVE push"
             echo "dry=false" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT" = "schedule" ] || [ "$EVENT" = "push" ]; then
+          elif [ "$EVENT" = "schedule" ]; then
             if [ "$LOCAL_LIVE" = "true" ]; then
-              echo "Run mode: LIVE (ENABLE_LOCAL_BOT_API_LIVE=true)"
+              echo "Run mode: LIVE schedule (ENABLE_LOCAL_BOT_API_LIVE=true)"
               echo "dry=false" >> "$GITHUB_OUTPUT"
             else
-              echo "Run mode: DRY RUN (live variable not enabled)"
+              echo "Run mode: DRY RUN schedule (live variable not enabled)"
               echo "dry=true" >> "$GITHUB_OUTPUT"
             fi
+          elif [ "$EVENT" = "push" ]; then
+            echo "Run mode: DRY RUN push (no one-time [live] approval)"
+            echo "dry=true" >> "$GITHUB_OUTPUT"
           else
             if [ "$DRY_INPUT" = "true" ] || [ "$APPROVE_INPUT" != "true" ]; then
               echo "Run mode: DRY RUN (manual live approval missing)"
