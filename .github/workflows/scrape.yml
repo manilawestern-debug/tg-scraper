@@ -34,10 +34,6 @@ on:
         type: string
         default: ""
 
-  # GitHub scheduled workflows only run from the repository default branch.
-  # This schedule becomes active when manila-test is made the default branch.
-  schedule:
-    - cron: "15 * * * *"
 
 concurrency:
   group: manila-western-scraper
