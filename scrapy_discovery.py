@@ -94,6 +94,9 @@ class ApiListingSpider(scrapy.Spider):
             pages.append(next_page)
             next_page += 1
 
+        self.results[(name, 1)]["backfill_pages"] = pages
+        self.results[(name, 1)]["next_backfill_page"] = next_page
+
         for backfill_page in pages:
             url = urljoin(base + "/", f"api/posts?page={backfill_page}")
             yield scrapy.Request(
