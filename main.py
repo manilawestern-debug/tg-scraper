@@ -3,7 +3,7 @@
 
 Flow:
   discover (listing API ng bawat site) -> queue sa SQLite
-  -> pick N pending posts (newest first) -> title message -> pictures (PNG)
+  -> pick N pending posts (newest first) -> title message -> pictures (JPEG)
   -> videos (MP4) -> mark sent.
 
 Tumatakbo rin sa PC:  python main.py   (dry run: DRY_RUN=1 o sa config)
@@ -26,7 +26,8 @@ from urllib.parse import urlparse, urljoin, parse_qs
 
 import requests
 import yaml
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+from scrapy_discovery import run_scrapy_discovery
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_DIR = os.path.join(HERE, "state")
@@ -210,33 +211,49 @@ def enqueue(conn, site_name, base, items):
     return added
 
 
-def discover(conn, site, cfg):
+def discover(conn, site, cfg, listing_results=None):
     name = site["name"]
     base = site["base_url"].rstrip("/")
     run = cfg.get("run") or {}
     queue_limit = int(run.get("queue_limit", 1500))
     backfill_pages = int(run.get("backfill_pages_per_run", 1))
+    listing_results = listing_results or {}
+
+    def get_page(page):
+        if is_wp(site):
+            return site_list(site, base, page)
+        result = listing_results.get((name, page))
+        if not result:
+            raise RuntimeError(f"Scrapy did not return listing page {page}")
+        if result.get("error"):
+            raise RuntimeError(f"Scrapy page {page} failed: {result['error']}")
+        return result.get("videos") or [], result.get("pagination") or {}
 
     added = 0
-    # page 1 = pinakabagong posts (palaging sini-scan)
-    vids, pg = site_list(site, base, 1)
+    # Scrapy has already fetched page 1 and the planned backfill pages.
+    vids, pg = get_page(1)
     added += enqueue(conn, name, base, vids)
     total_pages = int(pg.get("totalPages") or 0)
 
-    # backfill: gumagalaw pababa ang page number para sa old posts
     if run.get("backfill_enabled", True) and total_pages > 1 and backfill_pages > 0:
-        row = conn.execute("SELECT backfill_page FROM site_state WHERE site=?", (name,)).fetchone()
+        row = conn.execute(
+            "SELECT backfill_page FROM site_state WHERE site=?", (name,)
+        ).fetchone()
         page = max(2, int(row[0]) if row and row[0] else 2)
+        if page > total_pages:
+            page = 2
+
         for _ in range(backfill_pages):
             if page > total_pages:
                 page = 2
             if count_pending(conn) >= queue_limit:
                 break
-            v2, _p2 = site_list(site, base, page)
+            v2, _p2 = get_page(page)
             added += enqueue(conn, name, base, v2)
             page += 1
+
         if not is_dry(cfg):
-            # dry-run: huwag galawin ang backfill cursor para hindi malaktawan ang pages
+            # Keep the same backfill cursor behavior as the original scraper.
             conn.execute(
                 "INSERT INTO site_state(site, backfill_page, last_scan) VALUES(?,?,?) "
                 "ON CONFLICT(site) DO UPDATE SET backfill_page=excluded.backfill_page, "
@@ -411,8 +428,29 @@ def download(url, dst, referer=None, max_seconds=300):
                     f.write(chunk)
 
 
+def save_jpeg(image, dst, cfg):
+    """Flatten transparency and save a high-quality JPEG file."""
+    quality = int((cfg.get("media") or {}).get("jpeg_quality", 95))
+    quality = min(100, max(70, quality))
+    image = ImageOps.exif_transpose(image)
+    if image.mode == "RGBA":
+        background = Image.new("RGB", image.size, (255, 255, 255))
+        background.paste(image, mask=image.getchannel("A"))
+        image = background
+    else:
+        image = image.convert("RGB")
+    image.save(
+        dst,
+        format="JPEG",
+        quality=quality,
+        optimize=True,
+        progressive=True,
+        subsampling=0,
+    )
+
+
 def watermark_image(src, dst, text, cfg):
-    im = Image.open(src).convert("RGBA")
+    im = ImageOps.exif_transpose(Image.open(src)).convert("RGBA")
     w, h = im.size
     size = max(10, int(round(h * 0.03)))
     size = min(size, max(10, int(round(w * 0.045))))
@@ -431,7 +469,7 @@ def watermark_image(src, dst, text, cfg):
     d.text((x, y), text, font=font, fill=(255, 255, 255, 191),
            stroke_width=stroke, stroke_fill=(0, 0, 0, 153))
     out = Image.alpha_composite(im, overlay)
-    out.save(dst, "PNG", compress_level=6)
+    save_jpeg(out, dst, cfg)
 
 
 def fetch_images(cfg, base, detail, tmp, prefix):
@@ -446,12 +484,13 @@ def fetch_images(cfg, base, detail, tmp, prefix):
         try:
             absu = urljoin(base + "/", u)
             src = os.path.join(tmp, f"img_{i:02d}.src")
-            dst = os.path.join(tmp, f"{prefix}_{i + 1:02d}.png")
+            dst = os.path.join(tmp, f"{prefix}_{i + 1:02d}.jpg")
             download(absu, src, referer=base + "/")
             if wm:
                 watermark_image(src, dst, wm, cfg)
             else:
-                Image.open(src).convert("RGBA").save(dst, "PNG")
+                with Image.open(src) as image:
+                    save_jpeg(image, dst, cfg)
             out.append(dst)
         except Exception as e:
             log(f"  image {i + 1} failed: {e}")
@@ -809,7 +848,7 @@ async def process_post(cfg, row, base, dry, client, chat):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-async def run_all(cfg):
+async def run_all(cfg, listing_results=None):
     os.makedirs(STATE_DIR, exist_ok=True)
     conn = sqlite3.connect(STATE_DB)
     init_db(conn)
@@ -826,7 +865,7 @@ async def run_all(cfg):
 
     for site in cfg.get("sites") or []:
         try:
-            n = discover(conn, site, cfg)
+            n = discover(conn, site, cfg, listing_results=listing_results)
             log(f"[discover] {site.get('name')}: +{n} bago sa queue")
         except Exception as e:
             log(f"[discover] {site.get('name')} ERROR: {type(e).__name__}: {e}")
@@ -899,10 +938,37 @@ async def run_all(cfg):
     log("done")
 
 
+def load_backfill_cursors():
+    """Read existing cursors without deleting or resetting the SQLite database."""
+    os.makedirs(STATE_DIR, exist_ok=True)
+    conn = sqlite3.connect(STATE_DB)
+    try:
+        init_db(conn)
+        rows = conn.execute("SELECT site, backfill_page FROM site_state").fetchall()
+        return {name: page for name, page in rows}
+    finally:
+        conn.close()
+
+
 def main():
     cfg = load_config()
     validate_config(cfg)
-    asyncio.run(run_all(cfg))
+
+    sites = cfg.get("sites") or []
+    only_sites = {x.strip() for x in os.environ.get("ONLY_SITES", "").split(",") if x.strip()}
+    if only_sites:
+        sites = [site for site in sites if site.get("name") in only_sites]
+
+    cursors = load_backfill_cursors()
+    backfill_pages = int((cfg.get("run") or {}).get("backfill_pages_per_run", 1))
+    log(f"[scrapy] crawling listing APIs for {len(sites)} configured site(s)")
+    listing_results = run_scrapy_discovery(
+        sites,
+        backfill_cursors=cursors,
+        backfill_pages=backfill_pages if (cfg.get("run") or {}).get("backfill_enabled", True) else 0,
+    )
+    log(f"[scrapy] received {len(listing_results)} listing page result(s)")
+    asyncio.run(run_all(cfg, listing_results=listing_results))
 
 
 if __name__ == "__main__":
