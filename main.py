@@ -12,6 +12,7 @@ import asyncio
 import base64
 import hashlib
 import html as html_mod
+import json
 import os
 import re
 import shutil
@@ -397,8 +398,7 @@ def wp_fetch_detail(base, pid, url=""):
                     image_url = (sizes[0].get("source_url") if sizes else None) or m.get("source_url")
                     if image_url and all(x.get("url") != image_url for x in d["images"]):
                         d["images"].insert(0, {"url": image_url})
-            except Exception as exc:
-                log(f"  [wp] featured image lookup failed: {exc}")
+            except Exception as exc:                log(f"  [wp] featured image lookup failed: {exc}")
         return d
     if url:
         log(f"  [wp] detail API unavailable ({r.status_code}); trying post page")
@@ -711,33 +711,73 @@ class BotAPI:
             "disable_web_page_preview": str(not link_preview).lower()
         }, timeout=45)
 
-    def send_file(self, chat, path, kind):
-        method = "sendDocument" if kind == "image" else "sendVideo"
-        field = "document" if kind == "image" else "video"
-        data = {"chat_id": chat}
-        if kind == "video":
-            data["supports_streaming"] = "true"
-        with open(path, "rb") as f:
-            result = self.call(method, data=data, files={field: (os.path.basename(path), f)}, timeout=900)
-        return result
+    def send_post_media(self, chat, images, videos, caption):
+        """Send one post's photos then videos as contiguous Telegram media groups."""
+        media = [("photo", path) for path in images] + [("video", path) for path in videos]
+        if not media:
+            return []
+
+        results = []
+        for offset in range(0, len(media), 10):
+            batch = media[offset:offset + 10]
+            batch_caption = caption if offset == 0 else ""
+            if len(batch) == 1:
+                kind, path = batch[0]
+                method = "sendPhoto" if kind == "photo" else "sendVideo"
+                field = "photo" if kind == "photo" else "video"
+                data = {"chat_id": chat}
+                if batch_caption:
+                    data.update({"caption": batch_caption, "parse_mode": "HTML"})
+                if kind == "video":
+                    data["supports_streaming"] = "true"
+                with open(path, "rb") as f:
+                    results.append(self.call(
+                        method, data=data,
+                        files={field: (os.path.basename(path), f)}, timeout=900
+                    ))
+                continue
+
+            media_payload = []
+            file_handles = []
+            files = {}
+            try:
+                for index, (kind, path) in enumerate(batch):
+                    attach_name = f"file{index}"
+                    item = {"type": kind, "media": f"attach://{attach_name}"}
+                    if index == 0 and batch_caption:
+                        item["caption"] = batch_caption
+                        item["parse_mode"] = "HTML"
+                    media_payload.append(item)
+                    handle = open(path, "rb")
+                    file_handles.append(handle)
+                    files[attach_name] = (os.path.basename(path), handle)
+                results.append(self.call(
+                    "sendMediaGroup",
+                    data={"chat_id": chat, "media": json.dumps(media_payload)},
+                    files=files, timeout=900
+                ))
+            finally:
+                for handle in file_handles:
+                    handle.close()
+        return results
 
 
-async def tg_send_title(client, chat, title, url, cfg):
+def build_post_caption(title, cfg):
     tg = cfg.get("telegram") or {}
     wm = tg.get("watermark", "")
     link = tg.get("watermark_link") or ""
-    text = f'<b>{html_mod.escape(title or "")}</b>'
+    caption = html_mod.escape(title or "")
     if wm:
         if link:
-            text += f'\n<a href="{html_mod.escape(link)}">{html_mod.escape(wm)}</a>'
+            caption += f'\n<a href="{html_mod.escape(link)}">{html_mod.escape(wm)}</a>'
         else:
-            text += f"\n{html_mod.escape(wm)}"
-    await asyncio.to_thread(client.send_message, chat, text, parse_mode="HTML", link_preview=False)
+            caption += f"\n{html_mod.escape(wm)}"
+    return caption[:1024]
 
 
-async def tg_send_media(client, chat, paths, kind):
-    for path in paths:
-        await asyncio.to_thread(client.send_file, chat, path, kind)
+async def tg_send_post(client, chat, title, images, videos, cfg):
+    caption = build_post_caption(title, cfg)
+    await asyncio.to_thread(client.send_post_media, chat, images, videos, caption)
 
 
 # --------------------------------------------------------------------------
@@ -797,8 +837,7 @@ def mark_skipped(conn, site, pid, reason):
     conn.commit()
 
 
-def mark_failed(conn, site, pid, err, max_attempts):
-    row = conn.execute("SELECT attempts FROM posts WHERE site=? AND post_id=?", (site, pid)).fetchone()
+def mark_failed(conn, site, pid, err, max_attempts):    row = conn.execute("SELECT attempts FROM posts WHERE site=? AND post_id=?", (site, pid)).fetchone()
     attempts = (row[0] if row else 0) + 1
     status = "failed" if attempts >= max_attempts else "pending"
     conn.execute("UPDATE posts SET attempts=?, status=?, error=? WHERE site=? AND post_id=?",
@@ -846,14 +885,9 @@ async def process_post(cfg, row, base, dry, client, chat):
             log(f"  [dry-run] saved -> {outdir}")
             return True, url
 
-        await tg_send_title(client, chat, title, url, cfg)
-        delay = float((cfg.get("telegram") or {}).get("delay_between_messages", 3) or 0)
-        if images:
-            await tg_send_media(client, chat, images, "image")
-            if delay:
-                await asyncio.sleep(delay)
-        if videos:
-            await tg_send_media(client, chat, videos, "video")
+        # One Telegram package per source post: title on first media,
+        # then all photos, then all videos, with batches kept contiguous.
+        await tg_send_post(client, chat, title, images, videos, cfg)
         return True, url
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
