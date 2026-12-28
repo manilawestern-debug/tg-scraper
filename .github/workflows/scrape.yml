@@ -1,6 +1,14 @@
 name: Manila Western scraper
 
 on:
+  # Run this branch after its workflow/config/code is updated. Ignore DB-only
+  # commits made by the scraper so the state-save step cannot loop forever.
+  push:
+    branches:
+      - manila-test
+    paths-ignore:
+      - "state/**"
+
   workflow_dispatch:
     inputs:
       dry_run:
@@ -18,14 +26,16 @@ on:
         type: string
         default: ""
       max_posts:
-        description: "Maximum posts this run (default 1)"
+        description: "Maximum posts this run (default 3)"
         type: string
-        default: "1"
+        default: "3"
       max_videos:
         description: "Maximum videos per post (blank = config)"
         type: string
         default: ""
 
+  # GitHub scheduled workflows only run from the repository default branch.
+  # This schedule becomes active when manila-test is made the default branch.
   schedule:
     - cron: "15 * * * *"
 
@@ -104,11 +114,69 @@ jobs:
           APPROVE_INPUT: ${{ github.event.inputs.approve_live_send }}
           LOCAL_LIVE: ${{ vars.ENABLE_LOCAL_BOT_API_LIVE }}
         run: |
-          if [ "$EVENT" = "schedule" ]; then
-            if [ "$LOCAL_LIVE" = "true" ]; then echo "dry=false" >> "$GITHUB_OUTPUT"; else echo "dry=true" >> "$GITHUB_OUTPUT"; fi
+          if [ "$EVENT" = "schedule" ] || [ "$EVENT" = "push" ]; then
+            if [ "$LOCAL_LIVE" = "true" ]; then
+              echo "dry=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "dry=true" >> "$GITHUB_OUTPUT"
+            fi
           else
-            if [ "$DRY_INPUT" = "true" ] || [ "$APPROVE_INPUT" != "true" ]; then echo "dry=true" >> "$GITHUB_OUTPUT"; else echo "dry=false" >> "$GITHUB_OUTPUT"; fi
+            if [ "$DRY_INPUT" = "true" ] || [ "$APPROVE_INPUT" != "true" ]; then
+              echo "dry=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "dry=false" >> "$GITHUB_OUTPUT"
+            fi
           fi
+
+      - name: Verify Telegram destination and bot permissions
+        if: steps.mode.outputs.dry == 'false'
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          TG_GROUP_ID: ${{ secrets.TG_GROUP_ID }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import urllib.parse
+          import urllib.request
+
+          token = os.environ.get("BOT_TOKEN", "").strip()
+          chat = (os.environ.get("TG_CHAT_ID", "").strip()
+                  or os.environ.get("TG_GROUP_ID", "").strip())
+          if not token:
+              raise SystemExit("Missing BOT_TOKEN secret")
+          if not chat:
+              raise SystemExit("Missing TG_CHAT_ID or TG_GROUP_ID secret; telegram.group is blank")
+
+          base = "http://127.0.0.1:8081/bot" + token
+
+          def call(method, params=None):
+              data = urllib.parse.urlencode(params or {}).encode()
+              req = urllib.request.Request(base + "/" + method, data=data)
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  payload = json.load(response)
+              if not payload.get("ok"):
+                  raise RuntimeError(method + " failed: " + str(payload.get("description", "Telegram API error")))
+              return payload["result"]
+
+          me = call("getMe")
+          destination = call("getChat", {"chat_id": chat})
+          membership = call("getChatMember", {"chat_id": chat, "user_id": me["id"]})
+          status = membership.get("status", "")
+          chat_type = destination.get("type", "")
+
+          if status in ("left", "kicked", "restricted"):
+              if status != "restricted" or not membership.get("can_send_messages", False):
+                  raise SystemExit("Bot is not allowed to post in the configured Telegram destination")
+          if chat_type == "channel":
+              if status not in ("administrator", "creator"):
+                  raise SystemExit("Bot must be an administrator of the target channel")
+              if status == "administrator" and membership.get("can_post_messages") is False:
+                  raise SystemExit("Bot administrator lacks permission to post in the target channel")
+
+          print("Telegram destination preflight OK; bot status=" + status + ", chat type=" + chat_type)
+          PY
 
       - name: Run scraper
         env:
@@ -118,7 +186,7 @@ jobs:
           TG_GROUP_ID: ${{ secrets.TG_GROUP_ID }}
           DRY_RUN: ${{ steps.mode.outputs.dry }}
           ONLY_SITES: ${{ github.event.inputs.only_sites }}
-          MAX_POSTS_PER_RUN: ${{ github.event.inputs.max_posts || '1' }}
+          MAX_POSTS_PER_RUN: ${{ github.event.inputs.max_posts || '3' }}
           MAX_VIDEOS_PER_POST: ${{ github.event.inputs.max_videos }}
         run: python main.py
 
