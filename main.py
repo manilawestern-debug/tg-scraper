@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from urllib.parse import urlparse, urljoin, parse_qs
 
@@ -191,11 +192,16 @@ def enqueue(conn, site_name, base, items):
         pid = it.get("id")
         if not isinstance(pid, int):
             continue
-        model = it.get("primaryModelSlug") or it.get("slug") or ""
-        slug = it.get("slug") or ""
-        url = f"{base}/{model}/post/{slug}" if (model and slug) else base
-        title = (it.get("title") or "").strip()
+        raw_title = it.get("title") or ""
+        if isinstance(raw_title, dict):
+            raw_title = raw_title.get("rendered") or raw_title.get("raw") or ""
+        title = html_mod.unescape(re.sub(r"<[^>]+>", "", str(raw_title))).strip()
         date = it.get("date") or ""
+        url = (it.get("link") or "").strip()
+        if not url:
+            model = it.get("primaryModelSlug") or it.get("slug") or ""
+            slug = it.get("slug") or ""
+            url = f"{base}/{model}/post/{slug}" if (model and slug) else base
         cur = conn.execute(
             "INSERT OR IGNORE INTO posts(site, post_id, url, title, date, status, discovered_at) "
             "VALUES(?,?,?,?,?, 'pending', ?)",
@@ -213,7 +219,7 @@ def discover(conn, site, cfg):
 
     added = 0
     # page 1 = pinakabagong posts (palaging sini-scan)
-    vids, pg = api_list(base, 1)
+    vids, pg = site_list(site, base, 1)
     added += enqueue(conn, name, base, vids)
     total_pages = int(pg.get("totalPages") or 0)
 
@@ -226,7 +232,7 @@ def discover(conn, site, cfg):
                 page = 2
             if count_pending(conn) >= queue_limit:
                 break
-            v2, _p2 = api_list(base, page)
+            v2, _p2 = site_list(site, base, page)
             added += enqueue(conn, name, base, v2)
             page += 1
         if not is_dry(cfg):
@@ -238,6 +244,144 @@ def discover(conn, site, cfg):
                 (name, page, now_iso()))
     conn.commit()
     return added
+
+
+
+def is_wp(site):
+    return str(site.get("type") or "").strip().lower() in ("wordpress", "wp")
+
+
+def wp_list(base, page, per_page=100):
+    url = f"{base}/wp-json/wp/v2/posts"
+    params = {"per_page": per_page, "page": page, "_fields": "id,date,slug,link,title"}
+    r = HTTP.get(url, params=params, headers={"Accept": "application/json", "Referer": base + "/"}, timeout=60)
+    if r.status_code == 400:
+        return [], {"totalPages": max(1, page - 1)}
+    r.raise_for_status()
+    items = r.json() or []
+    total = int(r.headers.get("X-WP-TotalPages") or 0)
+    if not total:
+        total = page if len(items) >= per_page else max(1, page - 1)
+    return items, {"totalPages": total}
+
+
+def _wp_parse_rss(xml_text):
+    items = []
+    try:
+        root = ET.fromstring(xml_text)
+    except Exception:
+        return items
+    for item in root.findall(".//item"):
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        date = (item.findtext("pubDate") or "").strip()
+        if link:
+            pid = int(hashlib.sha1(link.encode("utf-8")).hexdigest()[:8], 16)
+            items.append({"id": pid, "title": title, "link": link, "date": date})
+    return items
+
+
+def site_list(site, base, page):
+    if is_wp(site):
+        try:
+            return wp_list(base, page)
+        except requests.RequestException as exc:
+            if page != 1:
+                raise
+            log(f"  [wp] REST listing unavailable; trying /feed/: {exc}")
+            r = HTTP.get(f"{base}/feed/", headers={"Accept": "application/rss+xml,application/xml,*/*"}, timeout=35)
+            r.raise_for_status()
+            items = _wp_parse_rss(r.text)
+            if not items:
+                raise RuntimeError("WordPress REST and RSS returned no posts")
+            log(f"  [wp] RSS fallback: {len(items)} posts")
+            return items, {"totalPages": 1}
+    return api_list(base, page)
+
+
+def _wp_best_srcset(tag):
+    m = re.search(r'srcset=["\\']([^"\\']+)["\\']', tag, re.I)
+    if not m:
+        return None
+    best, best_width = None, -1
+    for part in m.group(1).split(","):
+        bits = part.strip().split()
+        if not bits:
+            continue
+        width = int(bits[-1][:-1]) if len(bits) > 1 and bits[-1].endswith("w") and bits[-1][:-1].isdigit() else 0
+        if width > best_width:
+            best, best_width = bits[0], width
+    return best
+
+
+def wp_normalize_post(post):
+    raw_title = post.get("title") or ""
+    if isinstance(raw_title, dict):
+        raw_title = raw_title.get("rendered") or ""
+    title = html_mod.unescape(re.sub(r"<[^>]+>", "", str(raw_title))).strip()
+    content_obj = post.get("content") or ""
+    content = content_obj.get("rendered", "") if isinstance(content_obj, dict) else str(content_obj)
+    images, seen_images = [], set()
+    for tag in re.findall(r"<img[^>]+>", content, re.I):
+        u = _wp_best_srcset(tag)
+        if not u:
+            m = re.search(r'(?:data-src|src)=["\\']([^"\\']+)["\\']', tag, re.I)
+            u = m.group(1) if m else None
+        if not u:
+            continue
+        u = html_mod.unescape(u).strip()
+        if not u.startswith("http"):
+            u = urljoin(post.get("link") or "", u)
+        key = urlparse(u)._replace(query="").geturl()
+        if key not in seen_images:
+            seen_images.add(key)
+            images.append({"url": u})
+    sources, seen_sources = [], set()
+    for pattern in (r'<source[^>]+src=["\\']([^"\\']+)["\\']',
+                    r'<video[^>]+src=["\\']([^"\\']+)["\\']',
+                    r'<iframe[^>]+src=["\\']([^"\\']+)["\\']'):
+        for u in re.findall(pattern, content, re.I):
+            u = urljoin(post.get("link") or "", html_mod.unescape(u).strip())
+            key = urlparse(u)._replace(query="").geturl()
+            if key not in seen_sources:
+                seen_sources.add(key)
+                sources.append({"embedUrl": u})
+    return {"id": post.get("id"), "title": title, "link": post.get("link") or "",
+            "images": images, "sources": sources}
+
+
+def wp_fetch_detail(base, pid, url=""):
+    r = HTTP.get(f"{base}/wp-json/wp/v2/posts/{pid}",
+                 headers={"Accept": "application/json", "Referer": base + "/"}, timeout=60)
+    if r.ok:
+        post = r.json() or {}
+        d = wp_normalize_post(post)
+        featured = post.get("featured_media")
+        if featured:
+            try:
+                media = HTTP.get(f"{base}/wp-json/wp/v2/media/{featured}",
+                                 params={"_fields": "id,source_url,media_details"},
+                                 headers={"Accept": "application/json", "Referer": base + "/"}, timeout=35)
+                if media.ok:
+                    m = media.json() or {}
+                    md = m.get("media_details") or {}
+                    sizes = list((md.get("sizes") or {}).values())
+                    sizes.sort(key=lambda x: int(x.get("width") or 0) * int(x.get("height") or 0), reverse=True)
+                    image_url = (sizes[0].get("source_url") if sizes else None) or m.get("source_url")
+                    if image_url and all(x.get("url") != image_url for x in d["images"]):
+                        d["images"].insert(0, {"url": image_url})
+            except Exception as exc:
+                log(f"  [wp] featured image lookup failed: {exc}")
+        return d
+    if url:
+        log(f"  [wp] detail API unavailable ({r.status_code}); trying post page")
+        page = HTTP.get(url, headers={"Accept": "text/html,*/*", "Referer": base + "/"}, timeout=45)
+        page.raise_for_status()
+        title_m = re.search(r"<title[^>]*>(.*?)</title>", page.text, re.S | re.I)
+        title = html_mod.unescape(re.sub(r"<[^>]+>", "", title_m.group(1))).strip() if title_m else ""
+        return wp_normalize_post({"id": pid, "title": title, "link": url, "content": page.text})
+    r.raise_for_status()
+
 
 
 # --------------------------------------------------------------------------
@@ -550,7 +694,9 @@ async def tg_send_media(client, chat, paths, kind):
 # main loop
 # --------------------------------------------------------------------------
 
-def fetch_detail(base, pid):
+def fetch_detail(site, base, pid, url=""):
+    if is_wp(site):
+        return wp_fetch_detail(base, pid, url=url)
     r = HTTP.get(f"{base}/api/posts/{pid}", headers={"Accept": "application/json"}, timeout=40)
     r.raise_for_status()
     return (r.json() or {}).get("data") or {}
@@ -619,12 +765,16 @@ def is_dup_title(conn, title):
 
 async def process_post(cfg, row, base, dry, client, chat):
     site_name, pid, url, title, date, attempts = row
-    d = fetch_detail(base, pid)
+    site = next((x for x in (cfg.get("sites") or []) if x.get("name") == site_name), {})
+    d = fetch_detail(site, base, pid, url=url or "")
     title = (d.get("title") or title or "").strip()
-    model = d.get("primaryModelSlug") or ""
-    slug = d.get("slug") or ""
-    if model and slug:
-        url = f"{base}/{model}/post/{slug}"
+    if is_wp(site):
+        url = d.get("link") or url
+    else:
+        model = d.get("primaryModelSlug") or ""
+        slug = d.get("slug") or ""
+        if model and slug:
+            url = f"{base}/{model}/post/{slug}"
 
     prefix = f"{site_name}_{pid}"
     tmp = tempfile.mkdtemp(prefix=f"post_{prefix}_")
