@@ -194,6 +194,7 @@ jobs:
           ONLY_SITES: ${{ github.event.inputs.only_sites }}
           MAX_POSTS_PER_RUN: ${{ github.event_name == 'schedule' && '1' || github.event.inputs.max_posts || '3' }}
           MAX_VIDEOS_PER_POST: ${{ github.event.inputs.max_videos }}
+          GOFILE_ACCOUNTS_JSON: ${{ secrets.GOFILE_ACCOUNTS_JSON }}
         run: python main.py
 
       - name: Save SQLite queue state
