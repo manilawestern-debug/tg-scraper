@@ -1077,8 +1077,8 @@ async def process_post(conn, cfg, row, base, dry, client, chat):
                     await asyncio.to_thread(client.send_message, chat, link_text)
                 except Exception as send_exc:
                     log(f"  [gofile] folder link Telegram send failed: {send_exc}")
-            elif videos:
-                log(f"  [gofile] no videos uploaded for {site_name}#{pid}; Telegram post remains sent")
+            elif videos or images:
+                log(f"  [gofile] no media uploaded for {site_name}#{pid}; Telegram post remains sent")
         except Exception as gofile_exc:
             log(f"  [gofile] non-fatal error for {site_name}#{pid}: {type(gofile_exc).__name__}: {gofile_exc}")
         return True, url
