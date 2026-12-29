@@ -884,16 +884,31 @@ def gofile_upload_post_media(conn, site_name, post_id, videos, images):
         log("[gofile] GOFILE_ACCOUNTS_JSON missing; skipping media mirror")
         return None, 0
 
-    account = next((a for a in accounts if site_name in a["sites"]), accounts[0])
+    # Reuse the account already attached to an existing post folder.
     row = conn.execute(
-        "SELECT folder_id, folder_url FROM gofile_posts WHERE site=? AND post_id=?",
+        "SELECT account_name, folder_id, folder_url FROM gofile_posts WHERE site=? AND post_id=?",
         (site_name, post_id),
     ).fetchone()
 
-    if row and row[0] and row[1]:
-        # Preserve existing folder references; do not rename or delete prior uploads.
-        folder_id, folder_url = row
+    eligible = [a for a in accounts if site_name in a["sites"]] or accounts
+    if row and row[1] and row[2]:
+        account = next((a for a in eligible if a["name"] == row[0]), None)
+        if account is None:
+            log(f"[gofile] saved folder for {site_name}#{post_id} belongs to account "
+                f"{row[0]!r}, which is not configured; leaving existing folder untouched")
+            return None, 0
+        # Preserve the existing folder and its owning account.
+        folder_id, folder_url = row[1], row[2]
     else:
+        # Balance NEW post folders across configured eligible accounts. This is
+        # deterministic and does not rotate accounts in response to quota/rate-limit errors.
+        usage = {
+            name: count for name, count in conn.execute(
+                "SELECT account_name, COUNT(*) FROM gofile_posts "
+                "WHERE account_name IS NOT NULL GROUP BY account_name"
+            ).fetchall()
+        }
+        account = min(eligible, key=lambda a: (usage.get(a["name"], 0), a["name"]))
         root = gofile_account_root(account)
         folder = gofile_api("POST", "/contents/createFolder", account["token"], {
             "parentFolderId": root,
