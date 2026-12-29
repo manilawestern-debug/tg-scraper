@@ -717,10 +717,22 @@ class BotAPI:
                     if isinstance(value, tuple) and len(value) > 1 and hasattr(value[1], "seek"):
                         value[1].seek(0)
             r = self.session.post(f"{self.root}/{method}", data=data or {}, files=files, timeout=timeout)
+        # Telegram normally returns JSON even for HTTP 400/403/429.
+        # Read that body before raise_for_status so the real Bot API reason
+        # is preserved in Actions logs. An explicit ok:false means Telegram
+        # rejected the request; it was not accepted and is safe to retry.
+        try:
+            payload = r.json()
+        except ValueError:
+            r.raise_for_status()
+            raise RuntimeError(f"Telegram {method} returned non-JSON response (HTTP {r.status_code}).")
+        if isinstance(payload, dict) and payload.get("ok") is False:
+            self.send_started = False
+            description = str(payload.get("description") or "Telegram API rejected the request")
+            raise RuntimeError(f"Telegram {method} rejected (HTTP {r.status_code}): {description}")
         r.raise_for_status()
-        payload = r.json()
-        if not payload.get("ok"):
-            raise RuntimeError(payload.get("description", "Telegram API error"))
+        if not isinstance(payload, dict) or not payload.get("ok"):
+            raise RuntimeError(f"Telegram {method} returned an invalid API response (HTTP {r.status_code}).")
         return payload.get("result")
 
     def send_message(self, chat, text, parse_mode="HTML", link_preview=False):
