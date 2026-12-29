@@ -156,6 +156,24 @@ CREATE TABLE IF NOT EXISTS titles (
   post_id INTEGER,
   at TEXT
 );
+CREATE TABLE IF NOT EXISTS gofile_posts (
+  site TEXT NOT NULL,
+  post_id INTEGER NOT NULL,
+  account_name TEXT,
+  folder_id TEXT,
+  folder_url TEXT,
+  created_at TEXT,
+  updated_at TEXT,
+  PRIMARY KEY (site, post_id)
+);
+CREATE TABLE IF NOT EXISTS gofile_files (
+  site TEXT NOT NULL,
+  post_id INTEGER NOT NULL,
+  file_name TEXT NOT NULL,
+  file_id TEXT,
+  uploaded_at TEXT,
+  PRIMARY KEY (site, post_id, file_name)
+);
 """
 
 
@@ -783,6 +801,155 @@ async def tg_send_post(client, chat, title, images, videos, cfg):
 
 
 # --------------------------------------------------------------------------
+# GoFile uploads (optional; Telegram delivery must continue if this fails)
+# --------------------------------------------------------------------------
+
+GOFILE_API = "https://api.gofile.io"
+GOFILE_UPLOAD = "https://upload.gofile.io/uploadfile"
+GOFILE_ACCOUNT_CACHE = {}
+
+
+def gofile_accounts():
+    raw = os.environ.get("GOFILE_ACCOUNTS_JSON", "").strip()
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        # Also accept a single token stored directly in the secret.
+        parsed = [{"name": "default", "token": raw}]
+    if isinstance(parsed, dict):
+        parsed = parsed.get("accounts") or [parsed]
+    if not isinstance(parsed, list):
+        raise ValueError("GOFILE_ACCOUNTS_JSON must be a JSON list of account objects.")
+    accounts = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        token = str(item.get("token") or "").strip()
+        if token:
+            accounts.append({
+                "name": str(item.get("name") or "default").strip(),
+                "token": token,
+                "sites": [str(x).strip() for x in (item.get("sites") or []) if str(x).strip()],
+            })
+    return accounts
+
+
+def gofile_api(method, path, token, payload=None):
+    headers = {"Authorization": "Bearer " + token}
+    url = GOFILE_API + path
+    if method == "GET":
+        response = HTTP.get(url, headers=headers, timeout=40)
+    else:
+        response = HTTP.request(method, url, headers=headers, json=payload, timeout=40)
+    response.raise_for_status()
+    data = response.json() or {}
+    if data.get("status") != "ok":
+        raise RuntimeError("GoFile API returned " + str(data.get("status") or "unknown error"))
+    return data.get("data") or {}
+
+
+def gofile_account_root(account):
+    token = account["token"]
+    cache_key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    if cache_key not in GOFILE_ACCOUNT_CACHE:
+        identity = gofile_api("GET", "/accounts/getid", token)
+        account_id = identity.get("id")
+        if not account_id:
+            raise RuntimeError("GoFile did not return account ID.")
+        details = gofile_api("GET", "/accounts/" + str(account_id), token)
+        root = details.get("rootFolder")
+        if not root:
+            raise RuntimeError("GoFile did not return rootFolder.")
+        GOFILE_ACCOUNT_CACHE[cache_key] = root
+    return GOFILE_ACCOUNT_CACHE[cache_key]
+
+
+def gofile_upload_post_videos(conn, site_name, post_id, title, videos):
+    if not videos:
+        return None, 0
+    accounts = gofile_accounts()
+    if not accounts:
+        log("[gofile] GOFILE_ACCOUNTS_JSON missing; skipping video mirror")
+        return None, 0
+
+    # Optional site routing allows additional accounts to be added for legitimate
+    # storage separation. No automatic token rotation or quota/rate-limit evasion.
+    account = next((a for a in accounts if site_name in a["sites"]), accounts[0])
+    row = conn.execute(
+        "SELECT folder_id, folder_url FROM gofile_posts WHERE site=? AND post_id=?",
+        (site_name, post_id),
+    ).fetchone()
+
+    if row and row[0] and row[1]:
+        folder_id, folder_url = row
+    else:
+        root = gofile_account_root(account)
+        safe_title = re.sub(r"[^A-Za-z0-9._ -]+", "", title or "").strip()[:70]
+        folder_name = f"{site_name}_{post_id}" + (f"_{safe_title}" if safe_title else "")
+        folder = gofile_api("POST", "/contents/createFolder", account["token"], {
+            "parentFolderId": root,
+            "folderName": folder_name[:120],
+            "public": True,
+        })
+        folder_id = folder.get("id")
+        code = folder.get("code")
+        if not folder_id or not code:
+            raise RuntimeError("GoFile folder creation did not return folder ID/share code.")
+        folder_url = "https://gofile.io/d/" + str(code)
+        stamp = now_iso()
+        conn.execute(
+            "INSERT OR REPLACE INTO gofile_posts(site,post_id,account_name,folder_id,folder_url,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (site_name, post_id, account["name"], folder_id, folder_url, stamp, stamp),
+        )
+        conn.commit()
+
+    uploaded = 0
+    for path in videos:
+        file_name = os.path.basename(path)
+        exists = conn.execute(
+            "SELECT 1 FROM gofile_files WHERE site=? AND post_id=? AND file_name=?",
+            (site_name, post_id, file_name),
+        ).fetchone()
+        if exists:
+            uploaded += 1
+            continue
+        try:
+            with open(path, "rb") as handle:
+                response = HTTP.post(
+                    GOFILE_UPLOAD,
+                    headers={"Authorization": "Bearer " + account["token"]},
+                    data={"folderId": folder_id},
+                    files={"file": (file_name, handle, "video/mp4")},
+                    timeout=(30, 1800),
+                )
+            response.raise_for_status()
+            result = response.json() or {}
+            if result.get("status") != "ok":
+                raise RuntimeError("GoFile upload returned " + str(result.get("status") or "unknown error"))
+            file_data = result.get("data") or {}
+            if not file_data.get("id"):
+                raise RuntimeError("GoFile upload response missing file ID.")
+            conn.execute(
+                "INSERT OR REPLACE INTO gofile_files(site,post_id,file_name,file_id,uploaded_at) "
+                "VALUES(?,?,?,?,?)",
+                (site_name, post_id, file_name, file_data["id"], now_iso()),
+            )
+            conn.execute(
+                "UPDATE gofile_posts SET updated_at=? WHERE site=? AND post_id=?",
+                (now_iso(), site_name, post_id),
+            )
+            conn.commit()
+            uploaded += 1
+            log(f"  [gofile] uploaded {file_name}")
+        except Exception as exc:
+            log(f"  [gofile] upload failed for {file_name}: {type(exc).__name__}: {exc}")
+    return (folder_url if uploaded else None), uploaded
+
+
+# --------------------------------------------------------------------------
 # main loop
 # --------------------------------------------------------------------------
 
@@ -855,7 +1022,7 @@ def is_dup_title(conn, title):
     return conn.execute("SELECT 1 FROM titles WHERE title_hash=?", (h,)).fetchone() is not None
 
 
-async def process_post(cfg, row, base, dry, client, chat):
+async def process_post(conn, cfg, row, base, dry, client, chat):
     site_name, pid, url, title, date, attempts = row
     site = next((x for x in (cfg.get("sites") or []) if x.get("name") == site_name), {})
     d = fetch_detail(site, base, pid, url=url or "")
@@ -888,9 +1055,25 @@ async def process_post(cfg, row, base, dry, client, chat):
             log(f"  [dry-run] saved -> {outdir}")
             return True, url
 
-        # One Telegram package per source post: title on first media,
-        # then all photos, then all videos, with batches kept contiguous.
+        # Keep the existing Telegram order: title, pictures, then videos.
         await tg_send_post(client, chat, title, images, videos, cfg)
+
+        # Mirror the same video files to one GoFile folder per source post.
+        # GoFile failures are non-fatal and must never undo Telegram delivery.
+        try:
+            gofile_url, uploaded_count = gofile_upload_post_videos(
+                conn, site_name, pid, title, videos
+            )
+            if gofile_url:
+                link_text = f"GoFile folder ({uploaded_count}/{len(videos)} videos): {gofile_url}"
+                try:
+                    await asyncio.to_thread(client.send_message, chat, link_text)
+                except Exception as send_exc:
+                    log(f"  [gofile] folder link Telegram send failed: {send_exc}")
+            elif videos:
+                log(f"  [gofile] no videos uploaded for {site_name}#{pid}; Telegram post remains sent")
+        except Exception as gofile_exc:
+            log(f"  [gofile] non-fatal error for {site_name}#{pid}: {type(gofile_exc).__name__}: {gofile_exc}")
         return True, url
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -966,7 +1149,7 @@ async def run_all(cfg, listing_results=None):
             try:
                 if client:
                     client.send_started = False
-                ok, final_url = await process_post(cfg, row, base, dry, client, chat)
+                ok, final_url = await process_post(conn, cfg, row, base, dry, client, chat)
                 err = ""
             except Exception as e:
                 ok, err = False, f"{type(e).__name__}: {e}"
