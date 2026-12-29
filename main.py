@@ -810,29 +810,52 @@ GOFILE_ACCOUNT_CACHE = {}
 
 
 def gofile_accounts():
-    raw = os.environ.get("GOFILE_ACCOUNTS_JSON", "").strip()
-    if not raw:
-        return []
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError:
-        # Also accept a single token stored directly in the secret.
-        parsed = [{"name": "default", "token": raw}]
-    if isinstance(parsed, dict):
-        parsed = parsed.get("accounts") or [parsed]
-    if not isinstance(parsed, list):
-        raise ValueError("GOFILE_ACCOUNTS_JSON must be a JSON list of account objects.")
+    """Load numbered per-token secrets; retain legacy JSON/raw secret support."""
     accounts = []
-    for item in parsed:
-        if not isinstance(item, dict):
-            continue
-        token = str(item.get("token") or "").strip()
-        if token:
-            accounts.append({
-                "name": str(item.get("name") or "default").strip(),
-                "token": token,
-                "sites": [str(x).strip() for x in (item.get("sites") or []) if str(x).strip()],
-            })
+    seen_tokens = set()
+    seen_names = set()
+
+    def add_account(name, token, sites=None):
+        token = str(token or "").strip()
+        name = str(name or "").strip()
+        if not token or token in seen_tokens:
+            return
+        if not name:
+            name = f"gofile{len(accounts) + 1}"
+        # Names are used as stable DB keys; avoid collisions with legacy entries.
+        base_name = name
+        suffix = 2
+        while name in seen_names:
+            name = f"{base_name}_{suffix}"
+            suffix += 1
+        seen_tokens.add(token)
+        seen_names.add(name)
+        accounts.append({
+            "name": name,
+            "token": token,
+            "sites": [str(x).strip() for x in (sites or []) if str(x).strip()],
+        })
+
+    # Preferred setup: create one GitHub Actions secret per token.
+    # Add GOFILE_TOKEN_1, GOFILE_TOKEN_2, ... as needed (up to 50 slots).
+    for index in range(1, 51):
+        add_account(f"gofile{index}", os.environ.get(f"GOFILE_TOKEN_{index}", ""))
+
+    # Backward compatibility: keep the existing GOFILE_ACCOUNTS_JSON secret usable.
+    raw = os.environ.get("GOFILE_ACCOUNTS_JSON", "").strip()
+    if raw:
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            parsed = [{"name": "legacy_default", "token": raw}]
+        if isinstance(parsed, dict):
+            parsed = parsed.get("accounts") or [parsed]
+        if not isinstance(parsed, list):
+            raise ValueError("GOFILE_ACCOUNTS_JSON must be a JSON list of account objects.")
+        for item in parsed:
+            if isinstance(item, dict):
+                add_account(item.get("name") or "legacy_default",
+                            item.get("token"), item.get("sites"))
     return accounts
 
 
