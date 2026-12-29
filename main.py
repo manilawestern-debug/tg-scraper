@@ -875,7 +875,7 @@ def gofile_upload_post_media(conn, site_name, post_id, videos, images):
     ):
         for index, path in enumerate(paths, 1):
             numbered = f"_{index:02d}" if len(paths) > 1 else ""
-            media.append((kind, path, f"Sulasok_official{numbered}{extension}", mime_type))
+            media.append((kind, path, f"TG: @Sulasok_official{numbered}{extension}", mime_type))
 
     if not media:
         return None, 0
@@ -897,7 +897,7 @@ def gofile_upload_post_media(conn, site_name, post_id, videos, images):
         root = gofile_account_root(account)
         folder = gofile_api("POST", "/contents/createFolder", account["token"], {
             "parentFolderId": root,
-            "folderName": "Sulasok_official",
+            "folderName": "TG: @Sulasok_official",
             "public": True,
         })
         folder_id = folder.get("id")
