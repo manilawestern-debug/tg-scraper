@@ -195,6 +195,56 @@ jobs:
           MAX_POSTS_PER_RUN: ${{ github.event_name == 'schedule' && '1' || github.event.inputs.max_posts || '3' }}
           MAX_VIDEOS_PER_POST: ${{ github.event.inputs.max_videos }}
           GOFILE_ACCOUNTS_JSON: ${{ secrets.GOFILE_ACCOUNTS_JSON }}
+          GOFILE_TOKEN_1: ${{ secrets.GOFILE_TOKEN_1 }}
+          GOFILE_TOKEN_2: ${{ secrets.GOFILE_TOKEN_2 }}
+          GOFILE_TOKEN_3: ${{ secrets.GOFILE_TOKEN_3 }}
+          GOFILE_TOKEN_4: ${{ secrets.GOFILE_TOKEN_4 }}
+          GOFILE_TOKEN_5: ${{ secrets.GOFILE_TOKEN_5 }}
+          GOFILE_TOKEN_6: ${{ secrets.GOFILE_TOKEN_6 }}
+          GOFILE_TOKEN_7: ${{ secrets.GOFILE_TOKEN_7 }}
+          GOFILE_TOKEN_8: ${{ secrets.GOFILE_TOKEN_8 }}
+          GOFILE_TOKEN_9: ${{ secrets.GOFILE_TOKEN_9 }}
+          GOFILE_TOKEN_10: ${{ secrets.GOFILE_TOKEN_10 }}
+          GOFILE_TOKEN_11: ${{ secrets.GOFILE_TOKEN_11 }}
+          GOFILE_TOKEN_12: ${{ secrets.GOFILE_TOKEN_12 }}
+          GOFILE_TOKEN_13: ${{ secrets.GOFILE_TOKEN_13 }}
+          GOFILE_TOKEN_14: ${{ secrets.GOFILE_TOKEN_14 }}
+          GOFILE_TOKEN_15: ${{ secrets.GOFILE_TOKEN_15 }}
+          GOFILE_TOKEN_16: ${{ secrets.GOFILE_TOKEN_16 }}
+          GOFILE_TOKEN_17: ${{ secrets.GOFILE_TOKEN_17 }}
+          GOFILE_TOKEN_18: ${{ secrets.GOFILE_TOKEN_18 }}
+          GOFILE_TOKEN_19: ${{ secrets.GOFILE_TOKEN_19 }}
+          GOFILE_TOKEN_20: ${{ secrets.GOFILE_TOKEN_20 }}
+          GOFILE_TOKEN_21: ${{ secrets.GOFILE_TOKEN_21 }}
+          GOFILE_TOKEN_22: ${{ secrets.GOFILE_TOKEN_22 }}
+          GOFILE_TOKEN_23: ${{ secrets.GOFILE_TOKEN_23 }}
+          GOFILE_TOKEN_24: ${{ secrets.GOFILE_TOKEN_24 }}
+          GOFILE_TOKEN_25: ${{ secrets.GOFILE_TOKEN_25 }}
+          GOFILE_TOKEN_26: ${{ secrets.GOFILE_TOKEN_26 }}
+          GOFILE_TOKEN_27: ${{ secrets.GOFILE_TOKEN_27 }}
+          GOFILE_TOKEN_28: ${{ secrets.GOFILE_TOKEN_28 }}
+          GOFILE_TOKEN_29: ${{ secrets.GOFILE_TOKEN_29 }}
+          GOFILE_TOKEN_30: ${{ secrets.GOFILE_TOKEN_30 }}
+          GOFILE_TOKEN_31: ${{ secrets.GOFILE_TOKEN_31 }}
+          GOFILE_TOKEN_32: ${{ secrets.GOFILE_TOKEN_32 }}
+          GOFILE_TOKEN_33: ${{ secrets.GOFILE_TOKEN_33 }}
+          GOFILE_TOKEN_34: ${{ secrets.GOFILE_TOKEN_34 }}
+          GOFILE_TOKEN_35: ${{ secrets.GOFILE_TOKEN_35 }}
+          GOFILE_TOKEN_36: ${{ secrets.GOFILE_TOKEN_36 }}
+          GOFILE_TOKEN_37: ${{ secrets.GOFILE_TOKEN_37 }}
+          GOFILE_TOKEN_38: ${{ secrets.GOFILE_TOKEN_38 }}
+          GOFILE_TOKEN_39: ${{ secrets.GOFILE_TOKEN_39 }}
+          GOFILE_TOKEN_40: ${{ secrets.GOFILE_TOKEN_40 }}
+          GOFILE_TOKEN_41: ${{ secrets.GOFILE_TOKEN_41 }}
+          GOFILE_TOKEN_42: ${{ secrets.GOFILE_TOKEN_42 }}
+          GOFILE_TOKEN_43: ${{ secrets.GOFILE_TOKEN_43 }}
+          GOFILE_TOKEN_44: ${{ secrets.GOFILE_TOKEN_44 }}
+          GOFILE_TOKEN_45: ${{ secrets.GOFILE_TOKEN_45 }}
+          GOFILE_TOKEN_46: ${{ secrets.GOFILE_TOKEN_46 }}
+          GOFILE_TOKEN_47: ${{ secrets.GOFILE_TOKEN_47 }}
+          GOFILE_TOKEN_48: ${{ secrets.GOFILE_TOKEN_48 }}
+          GOFILE_TOKEN_49: ${{ secrets.GOFILE_TOKEN_49 }}
+          GOFILE_TOKEN_50: ${{ secrets.GOFILE_TOKEN_50 }}
         run: python main.py
 
       - name: Save SQLite queue state
