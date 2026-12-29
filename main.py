@@ -866,16 +866,24 @@ def gofile_account_root(account):
     return GOFILE_ACCOUNT_CACHE[cache_key]
 
 
-def gofile_upload_post_videos(conn, site_name, post_id, title, videos):
-    if not videos:
+def gofile_upload_post_media(conn, site_name, post_id, videos, images):
+    """Upload videos first, then pictures, into one Sulasok_official folder per post."""
+    media = []
+    for kind, paths, extension, mime_type in (
+        ("video", videos or [], ".mp4", "video/mp4"),
+        ("picture", images or [], ".jpg", "image/jpeg"),
+    ):
+        for index, path in enumerate(paths, 1):
+            numbered = f"_{index:02d}" if len(paths) > 1 else ""
+            media.append((kind, path, f"Sulasok_official{numbered}{extension}", mime_type))
+
+    if not media:
         return None, 0
     accounts = gofile_accounts()
     if not accounts:
-        log("[gofile] GOFILE_ACCOUNTS_JSON missing; skipping video mirror")
+        log("[gofile] GOFILE_ACCOUNTS_JSON missing; skipping media mirror")
         return None, 0
 
-    # Optional site routing allows additional accounts to be added for legitimate
-    # storage separation. No automatic token rotation or quota/rate-limit evasion.
     account = next((a for a in accounts if site_name in a["sites"]), accounts[0])
     row = conn.execute(
         "SELECT folder_id, folder_url FROM gofile_posts WHERE site=? AND post_id=?",
@@ -883,14 +891,13 @@ def gofile_upload_post_videos(conn, site_name, post_id, title, videos):
     ).fetchone()
 
     if row and row[0] and row[1]:
+        # Preserve existing folder references; do not rename or delete prior uploads.
         folder_id, folder_url = row
     else:
         root = gofile_account_root(account)
-        safe_title = re.sub(r"[^A-Za-z0-9._ -]+", "", title or "").strip()[:70]
-        folder_name = f"{site_name}_{post_id}" + (f"_{safe_title}" if safe_title else "")
         folder = gofile_api("POST", "/contents/createFolder", account["token"], {
             "parentFolderId": root,
-            "folderName": folder_name[:120],
+            "folderName": "Sulasok_official",
             "public": True,
         })
         folder_id = folder.get("id")
@@ -907,8 +914,7 @@ def gofile_upload_post_videos(conn, site_name, post_id, title, videos):
         conn.commit()
 
     uploaded = 0
-    for path in videos:
-        file_name = os.path.basename(path)
+    for kind, path, file_name, mime_type in media:
         exists = conn.execute(
             "SELECT 1 FROM gofile_files WHERE site=? AND post_id=? AND file_name=?",
             (site_name, post_id, file_name),
@@ -922,7 +928,7 @@ def gofile_upload_post_videos(conn, site_name, post_id, title, videos):
                     GOFILE_UPLOAD,
                     headers={"Authorization": "Bearer " + account["token"]},
                     data={"folderId": folder_id},
-                    files={"file": (file_name, handle, "video/mp4")},
+                    files={"file": (file_name, handle, mime_type)},
                     timeout=(30, 1800),
                 )
             response.raise_for_status()
@@ -943,7 +949,7 @@ def gofile_upload_post_videos(conn, site_name, post_id, title, videos):
             )
             conn.commit()
             uploaded += 1
-            log(f"  [gofile] uploaded {file_name}")
+            log(f"  [gofile] uploaded {kind}: {file_name}")
         except Exception as exc:
             log(f"  [gofile] upload failed for {file_name}: {type(exc).__name__}: {exc}")
     return (folder_url if uploaded else None), uploaded
@@ -1061,11 +1067,12 @@ async def process_post(conn, cfg, row, base, dry, client, chat):
         # Mirror the same video files to one GoFile folder per source post.
         # GoFile failures are non-fatal and must never undo Telegram delivery.
         try:
-            gofile_url, uploaded_count = gofile_upload_post_videos(
-                conn, site_name, pid, title, videos
+            gofile_url, uploaded_count = gofile_upload_post_media(
+                conn, site_name, pid, videos, images
             )
             if gofile_url:
-                link_text = f"GoFile folder ({uploaded_count}/{len(videos)} videos): {gofile_url}"
+                total_media = len(videos) + len(images)
+                link_text = f"GoFile folder ({uploaded_count}/{total_media} media): {gofile_url}"
                 try:
                     await asyncio.to_thread(client.send_message, chat, link_text)
                 except Exception as send_exc:
